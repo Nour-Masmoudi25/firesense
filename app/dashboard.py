@@ -13,6 +13,8 @@ import pandas as pd
 import pydeck as pdk
 import streamlit as st
 
+from agent_panel import show_agent
+
 LEVELS = ["faible", "modéré", "élevé", "très élevé"]
 # Couleur de remplissage RGBA par niveau. "faible" est presque transparent pour que
 # seules les zones à surveiller ressortent sur la carte.
@@ -148,3 +150,5 @@ with right:
     zone = st.selectbox("Zone", sorted(df["zone_id"].unique()))
     z = df[df["zone_id"] == zone].sort_values("date").set_index("date")["risk"]
     st.line_chart(z.rename("risque prédit"))
+
+show_agent(day, df.loc[df["day"] == day, "zone_id"].unique())

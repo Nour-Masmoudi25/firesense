@@ -1,8 +1,8 @@
 # FireSense Tunisie — AWS runbook (hand-off)
 
-Goal: run on AWS what already runs locally. **Everything here is un-run on AWS**: the local pieces were
-tested, the AWS commands were not (the first account was blocked in verification). Where something is
-unverified, it says so. If a step fails, stop and read the error instead of retrying blindly.
+Goal: run on AWS what already runs locally. Step 0 and the read-only cleanup audit ran in the
+AWS Academy Learner Lab. The training, endpoint and agent remain unverified on AWS.
+If a step fails, read the error instead of retrying blindly.
 
 ## Rules (from the project brief)
 1. **Ask the team before launching anything that costs money**, and state the estimated cost first.
@@ -33,7 +33,8 @@ aws sagemaker list-domains --region <region>
 aws bedrock list-foundation-models --region <region> --query "modelSummaries[0:5].modelId"
 aws service-quotas list-service-quotas --service-code sagemaker --region <region> --query "Quotas[?contains(QuotaName,'ml.m5.large')].[QuotaName,Value]" --output text
 ```
-- "Access denied" / "not supported" = the plan or account blocks that service. Stop and tell the team.
+- Report "Access denied" / "not supported" with the action and region. The error can come from IAM,
+  the account plan or the lab's service restrictions.
 - A quota of **0** for `ml.m5.large` (training job usage / endpoint usage) = request an increase before Step 3.
 - Pick **one region** for everything (a region where Bedrock models are available; check in Step 0).
 
@@ -52,18 +53,14 @@ Run `ml/sm_train.py` as a training job: source folder `ml/`, command `python sm_
 input channel `train` = `s3://<bucket>/train/`, 1 instance, **stopping condition 15 minutes** (a safety cap).
 The job writes `risk_model.joblib` to S3 (`model.tar.gz`).
 
-How to launch is the unverified part. Two documented ways, check which SDK version you have:
-- SageMaker Python SDK **v3**: `ModelTrainer` + `SourceCode` + `Compute` + `InputData` — worked example in the AWS blog
-  [Bring your own model with Amazon SageMaker AI script mode in SDK v3](https://aws.amazon.com/blogs/machine-learning/bring-your-own-model-with-amazon-sagemaker-ai-script-mode-in-sdk-v3/)
-  (`pip install "sagemaker>=3.0"`). The blog does not show every import; take them from its GitHub repo.
-- Scikit-learn page of the SageMaker docs: [Resources for using Scikit-learn with Amazon SageMaker AI](https://docs.aws.amazon.com/sagemaker/latest/dg/sklearn.html).
-You also need the **region-specific SageMaker scikit-learn container image URI** (look it up in the AWS docs for your region;
-do not guess it).
+Use `scripts/sagemaker_aws.py train` from [the SageMaker and agent instructions](AWS_AGENT.md).
+It uses SDK v3 `ModelTrainer` and resolves the image URI using the SDK's regional registry.
 
 If the job fails, read its CloudWatch log first; the script prints `valid_auc_pr: 0.1562`-style lines.
 Expected result with our data: validation AUC-PR about 0.156, ROC-AUC about 0.85.
 
 ## Step 4 — Endpoint: create, call ONCE, delete (cost: the risky one)
+Use `scripts/sagemaker_aws.py test-endpoint` from [the SageMaker and agent instructions](AWS_AGENT.md).
 Serve with `ml/sm_inference.py` (same scikit-learn container, `model.tar.gz` from Step 3). Instance `ml.m5.large`, 1 instance.
 Test request (one zone-day; every feature in `FEATURES + FIRE_FEATURES` must be present):
 ```json
@@ -74,9 +71,8 @@ Expected reply: `{"predictions": [{"risk": 0.031, "level": "modéré"}]}`.
 Only keep it up during the demo, and delete it afterwards.
 
 ## Step 5 — Bedrock for the agent
-Enable access to a model in the Bedrock console (Model access / model catalog), then call it from Python with
-`boto3.client("bedrock-runtime").converse(...)`. The agent must **never predict itself**: it calls the model (endpoint or
-local) and only explains the result. Bedrock has no idle cost; you pay per token.
+Use [the SageMaker and agent instructions](AWS_AGENT.md) for both the Lambda deployment and the
+Bedrock AgentCore deployment. The agent reads its risk and level exclusively from the SageMaker endpoint.
 
 ## Step 6 — Clean up
 ```

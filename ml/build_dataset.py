@@ -24,6 +24,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+if __package__:
+    from .feature_names import FEATURES, FIRE_FEATURES
+else:
+    from feature_names import FEATURES, FIRE_FEATURES
+
 DRY_MM = 1.0   # un jour est "sec" si la pluie est < 1 mm
 # Variables météo brutes (colonnes de weather_daily.csv) -> noms courts
 RAW = {
@@ -34,13 +39,6 @@ RAW = {
     "soil_moisture_0_to_7cm_mean": "soil",
     "et0_fao_evapotranspiration": "et0",
 }
-FEATURES = ["tmax", "rh_min", "wind_max", "precip", "soil", "et0",
-            "dry_days", "rain_7d", "rain_30d", "tmax_mean3", "rh_min_mean3",
-            "tmax_lag1", "rh_min_lag1", "month", "doy", "lat", "lon",
-            "tmax_anom", "rh_min_anom", "soil_anom", "zone_rate"]
-# Historique de feu (optionnel dans train.py avec --fire-history) : fait partie du jeu de données
-# mais n'est PAS dans FEATURES, pour pouvoir comparer "météo seule" et "météo + feux récents".
-FIRE_FEATURES = ["fire_1d", "fire_3d", "fire_7d", "nbr_fire_1d", "nbr_fire_7d"]
 
 
 # ---------------------------------------------------------------- 1. Feux
