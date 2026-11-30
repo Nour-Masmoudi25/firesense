@@ -41,7 +41,7 @@ def train(args, aws):
         sagemaker_session=Session(boto_session=aws, default_bucket=args.bucket),
     )
     job = trainer.train(wait=True)
-    print(f"Job SageMaker terminé : {job.name}")
+    print(f"Job SageMaker terminé : {job.training_job_name}")
 
 
 def pack_inference(source_archive):

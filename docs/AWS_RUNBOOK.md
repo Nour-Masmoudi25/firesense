@@ -1,7 +1,8 @@
 # FireSense Tunisie — AWS runbook (hand-off)
 
-Goal: run on AWS what already runs locally. Step 0 and the read-only cleanup audit ran in the
-AWS Academy Learner Lab. The training, endpoint and agent remain unverified on AWS.
+Goal: run on AWS what already runs locally. The AWS Academy Learner Lab validated the S3 upload,
+training and one SageMaker endpoint call, followed by deletion. The agent and managed streaming
+still need AWS validation. See the observed results in [the agent instructions](AWS_AGENT.md).
 If a step fails, read the error instead of retrying blindly.
 
 ## Rules (from the project brief)
@@ -15,9 +16,9 @@ If a step fails, read the error instead of retrying blindly.
 ## What already exists in the repo
 | File | What it does | Tested |
 |---|---|---|
-| `ml/sm_train.py` | Training in SageMaker "script mode"; also runs locally | locally, on made-up data |
-| `ml/sm_inference.py` | `model_fn / input_fn / predict_fn / output_fn` for an endpoint | locally, on made-up data |
-| `scripts/aws_cleanup.py` | Finds paid resources left running, deletes on `--delete` | only against a fake boto3 |
+| `ml/sm_train.py` | Training in SageMaker "script mode" and locally | SageMaker job on the shared dataset |
+| `ml/sm_inference.py` | `model_fn / input_fn / predict_fn / output_fn` for an endpoint | One SageMaker endpoint call for 258 zone-days |
+| `scripts/aws_cleanup.py` | Lists resources and offers deletion with `--delete` | Read-only audit in the Learner Lab, where MSK inspection was denied |
 | `share/*.csv.gz` | Dataset, predictions, grid (run `python scripts/unpack_share.py`) | yes |
 
 Local check of the two scripts (no AWS needed):

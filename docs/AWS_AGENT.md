@@ -2,10 +2,18 @@
 
 Le Learner Lab a répondu à STS, SageMaker et Service Quotas en `us-east-1`.
 Les quotas `ml.m5.large` renvoyés étaient 20 pour l'entraînement et 30 pour les endpoints.
+Le 30 novembre 2026, le dataset a été déposé dans un bucket privé avec contrôle SHA-256.
+L'entraînement sur un `ml.m5.large` a utilisé 304 440 lignes et a produit
+`risk_model.joblib` dans l'archive S3. Sur la validation 2023, le job a mesuré
+0,1562 d'AUC-PR et 0,8503 de ROC-AUC. SageMaker a indiqué 68 secondes facturables.
+Un endpoint réel a renvoyé les scores des 258 zones du 4 juin 2024 en un appel.
+La suppression de l'endpoint, de sa configuration et du modèle SageMaker a été vérifiée.
+
 Le catalogue Bedrock, l'accès au modèle Nova Lite et la liste des runtimes AgentCore ont
 renvoyé `AccessDeniedException` en `us-east-1` et `us-west-2`.
-Le rôle prédéfini `LabRole` déclare Lambda et SageMaker dans sa politique de confiance.
-Ses autorisations de déploiement restent à vérifier. Aucun entraînement, endpoint ou agent n'a été lancé.
+La simulation IAM du rôle d'exécution `LabRole` a aussi refusé `bedrock:InvokeModel`
+dans ces régions. La création, l'invocation et la suppression de Lambda ont été
+autorisées en simulation uniquement. Aucun agent Lambda ou Bedrock n'a été déployé.
 
 ## Entraînement et test SageMaker
 
