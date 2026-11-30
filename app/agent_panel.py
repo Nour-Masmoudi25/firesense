@@ -62,6 +62,9 @@ def show_agent(day, zones):
     elif "predictions" in result:
         st.write(f"Scores de détection pour le {result['date_cible']}, fournis par SageMaker.")
         st.caption(f"{result['nb_zones']} zone(s) évaluée(s). Un score élevé indique un risque relatif plus élevé.")
+        selected = result.get("zone_demandee")
+        if result["action"] == "bulletin_journalier" and selected:
+            st.write(f"Zone sélectionnée {selected['zone_id']} · {selected['risk']:.2%} · {selected['level']}")
         scores = [{"Zone": row["zone_id"], "Score": f"{row['risk']:.2%}", "Niveau": row["level"]}
                   for row in result["predictions"]]
         st.dataframe(scores, hide_index=True)

@@ -17,6 +17,17 @@ def package():
     return buffer.getvalue()
 
 
+def create_function(client, name, role, variables):
+    client.create_function(
+        FunctionName=name, Runtime="python3.12", Role=role,
+        Handler="app.firesense_agent.lambda_handler", Code={"ZipFile": package()},
+        Timeout=45, MemorySize=512, Environment={"Variables": variables},
+    )
+    client.get_waiter("function_active_v2").wait(
+        FunctionName=name, WaiterConfig={"Delay": 3, "MaxAttempts": 40},
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--region", required=True)
@@ -34,12 +45,7 @@ def main():
     if args.bedrock_model_id:
         variables["FIRESENSE_BEDROCK_MODEL_ID"] = args.bedrock_model_id
     client = boto3.Session(profile_name=args.profile, region_name=args.region).client("lambda")
-    client.create_function(
-        FunctionName=args.name, Runtime="python3.12", Role=args.role_arn,
-        Handler="app.firesense_agent.lambda_handler", Code={"ZipFile": package()},
-        Timeout=45, MemorySize=512, Environment={"Variables": variables},
-    )
-    client.get_waiter("function_active_v2").wait(FunctionName=args.name)
+    create_function(client, args.name, args.role_arn, variables)
     print(f"Fonction Lambda prête : {args.name}")
 
 

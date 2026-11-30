@@ -50,6 +50,7 @@ class FireSenseAgentTest(unittest.TestCase):
         self.give_scores({"risk": 0.02, "level": "faible"}, {"risk": 0.09, "level": "élevé"})
         response = dispatch({**self.event, "action": "bulletin_journalier"}, self.aws, self.config)
         self.assertEqual([row["zone_id"] for row in response["predictions"]], ["Z000_002", "Z000_001"])
+        self.assertEqual(response["zone_demandee"], {"zone_id": "Z000_001", "risk": 0.02, "level": "faible"})
         self.services["sagemaker-runtime"].invoke_endpoint.assert_called_once()
         self.services["bedrock-runtime"].converse.assert_not_called()
 

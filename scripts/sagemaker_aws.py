@@ -5,7 +5,7 @@ import io
 import json
 import sys
 import tarfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -63,15 +63,11 @@ def pack_inference(source_archive):
     return buffer.getvalue()
 
 
-def test_endpoint(args, aws):
-    from botocore.config import Config
+@contextmanager
+def temporary_endpoint(args, aws, name):
     from botocore.exceptions import ClientError
 
-    sys.path.insert(0, str(ROOT))
-    from app.firesense_agent import replay_rows, score_rows
-
     sm, s3 = aws.client("sagemaker"), aws.client("s3")
-    rows = replay_rows(s3, args.dataset_uri, args.date)
     job = sm.describe_training_job(TrainingJobName=args.training_job)
     if job["TrainingJobStatus"] != "Completed":
         raise ValueError("Terminez l'entraînement avant de tester l'endpoint.")
@@ -81,9 +77,9 @@ def test_endpoint(args, aws):
     artifact_uri = urlsplit(job["ModelArtifacts"]["S3ModelArtifacts"])
     with closing(s3.get_object(Bucket=artifact_uri.netloc, Key=artifact_uri.path.lstrip("/"))["Body"]) as body:
         model = pack_inference(body.read())
-    name = f"firesense-test-{uuid4().hex[:10]}"
     key = f"inference/{name}/model.tar.gz"
-    s3.put_object(Bucket=args.bucket, Key=key, Body=model)
+    inference_image = image(args.region, "inference")
+    s3.put_object(Bucket=args.bucket, Key=key, Body=model, ServerSideEncryption="AES256")
 
     have_model = have_config = have_endpoint = False
     print(f"Ressources SageMaker du test : {name}", flush=True)
@@ -91,7 +87,7 @@ def test_endpoint(args, aws):
         sm.create_model(
             ModelName=name, ExecutionRoleArn=args.role_arn,
             PrimaryContainer={
-                "Image": image(args.region, "inference"),
+                "Image": inference_image,
                 "ModelDataUrl": f"s3://{args.bucket}/{key}",
                 "Environment": {
                     "SAGEMAKER_PROGRAM": "sm_inference.py",
@@ -111,10 +107,7 @@ def test_endpoint(args, aws):
         sm.get_waiter("endpoint_in_service").wait(
             EndpointName=name, WaiterConfig={"Delay": 15, "MaxAttempts": 60},
         )
-        runtime = aws.client("sagemaker-runtime", config=Config(retries={"total_max_attempts": 1}))
-        predictions = score_rows(runtime, name, rows)
-        print(json.dumps({"date": args.date, "zones": len(predictions),
-                          "exemple": predictions[0]}, ensure_ascii=False))
+        yield name
     finally:
         if have_endpoint:
             try:
@@ -132,9 +125,68 @@ def test_endpoint(args, aws):
             sm.delete_endpoint_config(EndpointConfigName=name)
         if have_model:
             sm.delete_model(ModelName=name)
+        s3.delete_object(Bucket=args.bucket, Key=key)
+
+
+def test_endpoint(args, aws):
+    from botocore.config import Config
+    from app.firesense_agent import replay_rows, score_rows
+
+    rows = replay_rows(aws.client("s3"), args.dataset_uri, args.date)
+    with temporary_endpoint(args, aws, f"firesense-test-{uuid4().hex[:10]}") as name:
+        runtime = aws.client("sagemaker-runtime", config=Config(retries={"total_max_attempts": 1}))
+        predictions = score_rows(runtime, name, rows)
+        print(json.dumps({"date": args.date, "zones": len(predictions),
+                          "exemple": predictions[0]}, ensure_ascii=False))
+
+
+def invoke_demo(client, name, event):
+    response = client.invoke(FunctionName=name, Payload=json.dumps(event).encode())
+    with closing(response["Payload"]) as body:
+        result = json.load(body)
+    if response.get("FunctionError") or not isinstance(result, dict):
+        raise RuntimeError(f"Échec de l'exécution Lambda pour {event['action']}.")
+    if "error" in result:
+        raise RuntimeError(f"{event['action']} : {result['error']}")
+    return result
+
+
+def demo_agent(args, aws):
+    from botocore.config import Config
+    from scripts.deploy_firesense_lambda import create_function
+
+    name = f"firesense-demo-{uuid4().hex[:10]}"
+    client = aws.client("lambda", config=Config(read_timeout=60, retries={"total_max_attempts": 1}))
+    print(f"Fonction Lambda temporaire : {name}", flush=True)
+    try:
+        create_function(client, name, args.lambda_role_arn, {
+            "FIRESENSE_DATASET_URI": args.dataset_uri, "FIRESENSE_ENDPOINT": name,
+        })
+        prevention = invoke_demo(client, name, {"action": "chercher_prevention", "question": "mégot"})
+        fires = invoke_demo(client, name, {"action": "feux_actifs", "date": args.date})
+        if not prevention.get("conseils") or not isinstance(fires.get("zones_detectees"), list):
+            raise RuntimeError("Les réponses prévention et FIRMS n'ont pas le format attendu.")
+        print(json.dumps({"conseils": len(prevention["conseils"]),
+                          "zones_FIRMS": len(fires["zones_detectees"])}, ensure_ascii=False))
+        # Le bulletin et le détail de la zone proviennent d'une même inférence SageMaker.
+        with temporary_endpoint(args, aws, name):
+            bulletin = invoke_demo(client, name, {
+                "action": "bulletin_journalier", "date": args.date, "zone_id": args.zone_id,
+            })
+            if bulletin.get("source") != "SageMaker" or not bulletin.get("zone_demandee"):
+                raise RuntimeError("Le bulletin ne contient pas le score SageMaker de la zone.")
+            print(json.dumps(bulletin, ensure_ascii=False))
+    finally:
+        try:
+            client.delete_function(FunctionName=name)
+        except client.exceptions.ResourceNotFoundException:
+            pass
+        else:
+            print(f"Fonction Lambda supprimée : {name}")
 
 
 def main():
+    sys.path.insert(0, str(ROOT))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--region", required=True)
     parser.add_argument("--profile")
@@ -146,6 +198,12 @@ def main():
     smoke.add_argument("--training-job", required=True)
     smoke.add_argument("--date", required=True, help="Jour de rejeu (AAAA-MM-JJ).")
     smoke.set_defaults(handler=test_endpoint)
+    demo = commands.add_parser("demo-agent")
+    demo.add_argument("--training-job", required=True)
+    demo.add_argument("--date", required=True, help="Jour de rejeu (AAAA-MM-JJ).")
+    demo.add_argument("--zone-id", required=True)
+    demo.add_argument("--lambda-role-arn", required=True)
+    demo.set_defaults(handler=demo_agent)
     args = parser.parse_args()
     args.dataset_uri = f"s3://{args.bucket}/train/dataset.csv.gz"
 

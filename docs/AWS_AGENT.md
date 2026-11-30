@@ -80,6 +80,21 @@ si les permissions Lambda, SageMaker et S3 sont disponibles.
 Le rôle de Lambda doit permettre la lecture du fichier S3, l'appel à l'endpoint
 SageMaker et l'écriture des logs. Le compte qui déploie doit pouvoir passer ce rôle à Lambda.
 
+Pour une démonstration temporaire, `demo-agent` crée une Lambda privée, vérifie les
+conseils et les détections FIRMS, puis crée un endpoint. Une seule inférence SageMaker
+donne à la fois le bulletin et le score de la zone choisie. Le script supprime la
+fonction, l'endpoint, sa configuration, le modèle SageMaker enregistré et le fichier
+S3 temporaire d'inférence. Le jeu d'entraînement et le modèle entraîné restent dans S3.
+
+```bash
+LAMBDA_ROLE_ARN='<ARN du rôle Lambda>'
+python scripts/sagemaker_aws.py --region "$REGION" --bucket "$BUCKET" --role-arn "$SM_ROLE_ARN" \
+  demo-agent --training-job "$JOB" --date "$DAY" --zone-id Z000_000 --lambda-role-arn "$LAMBDA_ROLE_ARN"
+```
+
+Pour conserver une fonction connectée à Streamlit pendant une démonstration autorisée,
+utiliser le lanceur Lambda autonome et un endpoint déjà actif.
+
 ```bash
 LAMBDA_ROLE_ARN='<ARN du rôle Lambda>'
 ENDPOINT='<nom de l’endpoint actif pendant la démo approuvée>'

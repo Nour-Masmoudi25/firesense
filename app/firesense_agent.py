@@ -155,19 +155,26 @@ def dispatch(event, aws_client, config):
         if not rows:
             raise Unavailable("Zone indisponible pour cette date de rejeu.")
     scores = score_rows(aws_client("sagemaker-runtime"), config.get("FIRESENSE_ENDPOINT"), rows)
+    selected = next((score for score in scores if score["zone_id"] == event.get("zone_id")), None)
     return {
         **result, "date_cible": (day_value + timedelta(days=1)).isoformat(), "source": "SageMaker",
-        "nb_zones": len(scores),
+        "nb_zones": len(scores), "zone_demandee": selected,
         "predictions": sorted(scores, key=lambda score: (-score["risk"], score["zone_id"]))[:8],
     }
 
 
 def lambda_handler(event, context):
     import boto3
+    from botocore.config import Config
     from botocore.exceptions import BotoCoreError, ClientError
 
+    def client(service):
+        if service == "sagemaker-runtime":
+            return boto3.client(service, config=Config(retries={"total_max_attempts": 1}))
+        return boto3.client(service)
+
     try:
-        return dispatch(event, boto3.client, os.environ)
+        return dispatch(event, client, os.environ)
     except Unavailable as error:
         return {"error": str(error)}
     except (BotoCoreError, ClientError, OSError, EOFError, ValueError) as error:
