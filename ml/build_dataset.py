@@ -65,6 +65,18 @@ def load_fires(firms_dir, west, south, step, n_lat, n_lon):
     return pos
 
 
+def find_gap_days(firms_dir):
+    """Jours où la région entière n'a AUCUNE détection FIRMS (tous types confondus).
+
+    En juin-octobre la médiane est ~23 détections par jour : zéro sur toute la région n'est pas une
+    accalmie mais un TROU DE DONNÉES (le serveur NASA renvoie un fichier vide, même après nouvel essai).
+    Ces jours-là, "pas de feu" serait une fausse étiquette."""
+    days = pd.concat([pd.read_csv(f, usecols=["acq_date"], dtype=str)
+                      for f in sorted(Path(firms_dir).glob("*.csv"))])["acq_date"].unique()
+    span = pd.date_range(days.min(), days.max())
+    return set(span) - set(pd.to_datetime(days))
+
+
 # ------------------------------------------------- 2. Zones à source fixe
 def find_static_zones(pos, min_days=100, ratio=0.3):
     """Zone suspecte = au moins `min_days` jours de feu ET taux de feu en hiver > ratio x taux en été.
@@ -198,6 +210,8 @@ if __name__ == "__main__":
                     help="mois gardés pour l'entraînement (défaut : juin à octobre)")
     ap.add_argument("--train-end", type=int, default=2022, help="dernière année d'entraînement")
     ap.add_argument("--valid-year", type=int, default=2023, help="année de validation (test = années suivantes)")
+    ap.add_argument("--keep-gaps", action="store_true",
+                    help="ne pas retirer les jours sans aucune détection FIRMS (trous de données)")
     args = ap.parse_args()
 
     bbox = os.getenv("STUDY_BBOX", "6.0,34.5,11.6,37.5")
@@ -224,6 +238,17 @@ if __name__ == "__main__":
     w = w.merge(grid[["zone_id", "lat", "lon"]], on="zone_id", how="left")
     df = add_labels(w, pos)
     df = add_fire_history(df, pos, static, n_lat, n_lon)
+
+    # Trous de données FIRMS : on retire la ligne du jour D si D (feux d'hier : fire_1d) ou D+1 (l'étiquette)
+    # est un jour sans aucune détection. (label_d2/d3 ne sont pas nettoyés : non utilisés pour l'instant.)
+    if not args.keep_gaps:
+        gaps = find_gap_days(args.firms_dir)
+        bad = df["date"].isin(gaps) | (df["date"] + pd.Timedelta(days=1)).isin(gaps)
+        in_season = df["month"].isin(args.months)
+        print(f"Trous de données FIRMS : {len(gaps)} jours sans détection ; "
+              f"{int((bad & in_season).sum())} lignes de saison retirées "
+              f"({100 * (bad & in_season).sum() / in_season.sum():.1f} %)")
+        df = df[~bad]
 
     # Filtres : zones valides, mois de saison, features complètes
     df = df[~df["zone_id"].isin(static)]

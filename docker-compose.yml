@@ -1,6 +1,6 @@
 # Environnement de dev LOCAL : zéro coût AWS.
 # Redpanda = un Kafka compatible, léger (1 seul conteneur).
-# MinIO = un faux S3 local.
+# S3Proxy = un faux S3 local (remplace MinIO, qui n'est plus distribue gratuitement).
 services:
   redpanda:
     image: docker.redpanda.com/redpandadata/redpanda:latest
@@ -15,17 +15,21 @@ services:
     ports:
       - "19092:19092"
 
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
+  # Faux S3 local. MinIO a retiré ses images gratuites de Docker Hub/Quay (2025-2026),
+  # on utilise donc S3Proxy : meme API S3, les "buckets" sont de simples dossiers sur disque.
+  s3:
+    image: andrewgaul/s3proxy:latest
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      S3PROXY_ENDPOINT: http://0.0.0.0:80
+      S3PROXY_AUTHORIZATION: aws-v2-or-v4
+      S3PROXY_IDENTITY: minioadmin          # = AWS_ACCESS_KEY_ID du .env (cle locale, sans valeur)
+      S3PROXY_CREDENTIAL: minioadmin        # = AWS_SECRET_ACCESS_KEY du .env
+      JCLOUDS_PROVIDER: filesystem
+      JCLOUDS_FILESYSTEM_BASEDIR: /data
     ports:
-      - "9000:9000"   # API S3
-      - "9001:9001"   # console web
+      - "9000:80"     # API S3 -> S3_ENDPOINT=http://localhost:9000 (inchange)
     volumes:
-      - minio_data:/data
+      - s3_data:/data
 
 volumes:
-  minio_data:
+  s3_data:

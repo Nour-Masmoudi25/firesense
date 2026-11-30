@@ -1,0 +1,12 @@
+# Dépendances du projet FireSense (état actuel : ingestion + modèles).
+# Installation :  pip install -r requirements.txt
+# Les scripts d'ingestion (grid, fetch_firms, fetch_weather, explore_firms) n'ont besoin de rien.
+pandas
+numpy
+scikit-learn
+xgboost
+# Ajoutés pour la modélisation sauvegardée, le tableau de bord et le flux de données
+joblib
+streamlit
+boto3
+confluent-kafka
