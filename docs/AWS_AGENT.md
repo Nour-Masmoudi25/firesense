@@ -12,8 +12,19 @@ La suppression de l'endpoint, de sa configuration et du modèle SageMaker a ét�
 Le catalogue Bedrock, l'accès au modèle Nova Lite et la liste des runtimes AgentCore ont
 renvoyé `AccessDeniedException` en `us-east-1` et `us-west-2`.
 La simulation IAM du rôle d'exécution `LabRole` a aussi refusé `bedrock:InvokeModel`
-dans ces régions. La création, l'invocation et la suppression de Lambda ont été
-autorisées en simulation uniquement. Aucun agent Lambda ou Bedrock n'a été déployé.
+dans ces régions. Le mode conversationnel Bedrock reste à déployer et à tester.
+
+## Démonstration AWS exécutée
+
+Le 30 novembre 2026, trois invocations réelles d'une fonction Lambda privée ont
+renvoyé un conseil sourcé, une zone avec une détection FIRMS historique et le bulletin
+SageMaker pour le 5 juin 2024. L'unique appel au modèle a évalué 258 zones et fourni
+le score de la zone sélectionnée `Z000_000` (0,00595, faible). Le premier score du
+bulletin était 0,07864 (élevé) pour `Z009_006`.
+
+La fonction Lambda, l'endpoint, sa configuration, le modèle SageMaker enregistré
+et l'objet S3 d'inférence temporaire ont tous été supprimés. L'audit final a réussi.
+Le lab refuse l'inspection MSK. Le dataset et l'archive du modèle entraîné restent dans S3.
 
 ## Entraînement et test SageMaker
 

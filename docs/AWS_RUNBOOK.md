@@ -1,8 +1,9 @@
 # FireSense Tunisie — AWS runbook (hand-off)
 
 Goal: run on AWS what already runs locally. The AWS Academy Learner Lab validated the S3 upload,
-training and one SageMaker endpoint call, followed by deletion. The agent and managed streaming
-still need AWS validation. See the observed results in [the agent instructions](AWS_AGENT.md).
+training, a SageMaker endpoint test and the Lambda agent demonstration, followed by cleanup.
+Bedrock and managed streaming still need AWS validation. See the observed results
+in [the agent instructions](AWS_AGENT.md).
 If a step fails, read the error instead of retrying blindly.
 
 ## Rules (from the project brief)
