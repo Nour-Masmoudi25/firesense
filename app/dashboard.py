@@ -6,6 +6,8 @@ Plus tard, la même interface pourra lire le modèle sur SageMaker : seule la fo
 
 Lancer :  streamlit run app/dashboard.py
 """
+from agent_panel import show_agent
+from agent_chat import show_local_agent
 import time
 from datetime import timedelta
 
@@ -152,3 +154,5 @@ with right:
     st.line_chart(z.rename("risque prédit"))
 
 show_agent(day, df.loc[df["day"] == day, "zone_id"].unique())
+
+show_local_agent(day, df.loc[df["day"] == day, "zone_id"].unique())
