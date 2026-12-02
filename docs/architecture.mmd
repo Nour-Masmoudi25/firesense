@@ -1,0 +1,53 @@
+flowchart LR
+  subgraph SRC["Sources de données"]
+    F["NASA FIRMS<br/>détections de feu (VIIRS)"]
+    W["Open-Meteo<br/>météo ERA5"]
+  end
+  subgraph ING["Ingestion (streaming)"]
+    P["Replay producer<br/>(Python)"]
+    K["Kafka<br/>Redpanda en local"]
+    C["Consumer ETL<br/>(Python)"]
+  end
+  subgraph STO["Stockage"]
+    R[("S3 raw<br/>S3Proxy en local")]
+    CL[("S3 clean")]
+  end
+  subgraph ML["Machine learning"]
+    D["build_dataset<br/>features + étiquettes"]
+    T["Entraînement<br/>régression logistique"]
+    PR["predictions.csv<br/>risque + niveau"]
+  end
+  subgraph APP["Utilisation"]
+    DB["Dashboard Streamlit<br/>carte + replay"]
+    AG["Assistant<br/>LLM Groq + 4 outils<br/>+ vérification des réponses"]
+  end
+  subgraph AWS["AWS Learner Lab (compte de Mohamed)"]
+    SMT["SageMaker<br/>job d'entraînement"]
+    SME["SageMaker endpoint<br/>(supprimé après test)"]
+    LM["Lambda<br/>démo d'inférence"]
+  end
+  subgraph DES["Conçu, non réalisé"]
+    MSK["Amazon MSK<br/>(à la place de Redpanda)"]
+    RT["Réentraînement<br/>hebdomadaire"]
+    AL["Alertes SNS<br/>+ CloudWatch"]
+    BR["Bedrock<br/>(refusé sur Learner Lab)"]
+  end
+  F --> P
+  W --> P
+  P --> K --> C --> R --> CL --> D --> T --> PR
+  PR --> DB
+  PR --> AG
+  AG -. "appelle les outils" .-> PR
+  D -.-> SMT
+  SMT -.-> SME
+  SME -.-> LM
+  K -.-> MSK
+  T -.-> RT
+  PR -.-> AL
+  AG -.-> BR
+  classDef local fill:#d8f0dc,stroke:#2e7d32,color:#111
+  classDef aws fill:#ffe5c2,stroke:#e08a00,color:#111
+  classDef plan fill:#eeeeee,stroke:#888,color:#555,stroke-dasharray:4 3
+  class F,W,P,K,C,R,CL,D,T,PR,DB,AG local
+  class SMT,SME,LM aws
+  class MSK,RT,AL,BR plan
