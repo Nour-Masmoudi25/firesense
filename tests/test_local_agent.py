@@ -1,8 +1,11 @@
 """Tests de l'agent local (sans réseau : le LLM est simulé).  Lancer :  python -m unittest tests.test_local_agent -v"""
+import io
 import json
+import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -81,6 +84,19 @@ class AgentTest(unittest.TestCase):
             out = core.ask("Quel est le risque pour Z001_002 ?", self.ctx, self.backend)
         self.assertIn("429", out["note"])
         self.assertIn("très élevé", out["answer"])
+
+    def test_example_key_does_not_make_a_network_request(self):
+        with patch.dict(os.environ, {"GROQ_API_KEY": "votre_cle_ici"}), patch("requests.post") as post:
+            self.assertIsNone(llm_groq.get_api_key())
+            with self.assertRaisesRegex(llm_groq.LLMUnavailable, "GROQ_API_KEY absente"):
+                llm_groq.chat([])
+        post.assert_not_called()
+
+    def test_llm_check_requires_the_prevention_tool(self):
+        replies = [{"content": "Conseils généraux."}, tool_call("conseils_prevention", {})]
+        with patch.object(llm_groq, "chat", side_effect=replies), redirect_stdout(io.StringIO()):
+            self.assertEqual(core.check_llm(), 1)
+            self.assertEqual(core.check_llm(), 0)
 
     def test_bad_tool_arguments_do_not_crash(self):
         replies = [tool_call("risque_zone", {"zone_id": "ZZZ", "date": "pas-une-date"}),
