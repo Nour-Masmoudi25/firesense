@@ -29,7 +29,8 @@ Le jeu de test 2024–2025 donne une AUC-PR de **0,131** pour la régression log
 | Amazon S3 | Dataset déposé dans un bucket privé, artefact du modèle conservé. |
 | SageMaker | Job d’entraînement terminé sur `ml.m5.large`. Inférence testée sur 258 zones en un appel. Les deux endpoints de démo ont été supprimés. |
 | AWS Lambda | Trois invocations de démo pour la prévention, les détections historiques et le bulletin. Ressources de démo nettoyées. |
+| Kinesis Data Streams | Remplacement de MSK testé sur AWS. Une Lambda a consommé quatre lots et produit huit objets S3. Le flux et la fonction temporaire ont été supprimés. |
 | Amazon Bedrock et Amazon MSK | Accès refusé dans `us-east-1` lors de l’audit du 7 décembre 2026. Ces composants restent dans l’architecture cible. |
 | SageMaker Pipelines | Aucun pipeline FireSense déployé dans le lab. Les étapes validées utilisent des scripts. |
 
-Voir le [compte rendu AWS](docs/AWS_AGENT.md), le [runbook](docs/AWS_RUNBOOK.md) et le [schéma d’architecture](docs/architecture.png).
+Voir le [test Kinesis](docs/AWS_KINESIS.md), le [compte rendu SageMaker et Lambda](docs/AWS_AGENT.md), le [runbook](docs/AWS_RUNBOOK.md) et le [schéma d’architecture initial](docs/architecture.png).
