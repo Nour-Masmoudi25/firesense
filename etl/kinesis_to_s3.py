@@ -45,7 +45,8 @@ def clean_weather(rows, columns):
         yield clean
 
 
-def write_day(s3, bucket, prefix, payload, grid):
+def transform_day(payload, grid):
+    """Nettoie un lot pour Lambda ou pour le rejeu dans Streamlit."""
     day = date.fromisoformat(payload["date"]).isoformat()
     kind = payload["kind"]
     rows = payload["rows"]
@@ -61,7 +62,12 @@ def write_day(s3, bucket, prefix, payload, grid):
         raise ValueError(f"Type de lot inconnu : {kind}")
     if any(row[date_field] != day for row in rows):
         raise ValueError(f"Le lot {kind} contient une ligne hors du jour {day}")
+    return day, kind, columns, cleaned
 
+
+def write_day(s3, bucket, prefix, payload, grid):
+    day, kind, columns, cleaned = transform_day(payload, grid)
+    rows = payload["rows"]
     csv_buffer = io.StringIO()
     writer = csv.DictWriter(csv_buffer, fieldnames=columns, extrasaction="ignore", lineterminator="\n")
     writer.writeheader()

@@ -18,6 +18,8 @@ Pour la démo, choisir le **4 juin 2024** et la zone **`Z000_000`**, puis demand
 
 Le [guide de démonstration](docs/DEMO_LOCALE.md) couvre aussi les deux jours de rejeu synthétique dans Redpanda, le nettoyage ETL et la lecture dans S3Proxy. Ce petit jeu sert à vérifier le flux. Le dashboard utilise les scores calculés sur des journées historiques.
 
+Dans Streamlit, ouvrir **Démo Kinesis** pour exécuter le même nettoyage que la Lambda de l’essai AWS et comparer les données brutes et nettoyées. Cette vue fonctionne en local sur les échantillons du dépôt, sans identifiants AWS.
+
 ## Résultats du modèle
 
 Le jeu de test 2024–2025 donne une AUC-PR de **0,131** pour la régression logistique, **0,124** pour XGBoost et **0,066** pour la climatologie. Les niveaux élevé et très élevé couvrent environ 5 % des zones-jours et concentrent environ 39 % des positifs. Le modèle sert à classer les zones par risque relatif.
