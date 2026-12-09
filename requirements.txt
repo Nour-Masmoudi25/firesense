@@ -11,3 +11,4 @@ streamlit
 boto3
 confluent-kafka
 requests
+pyyaml

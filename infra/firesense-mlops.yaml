@@ -1,0 +1,151 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  FireSense - réentraînement automatique du modèle sur SageMaker, avec alertes e-mail.
+  Une Lambda COPIE la configuration d'un job d'entraînement qui a déjà réussi et en lance un nouveau
+  (sur le jeu de données courant dans S3). EventBridge la déclenche chaque semaine (désactivé par défaut)
+  et envoie un e-mail SNS quand un job FireSense se termine, échoue ou est arrêté.
+  Aucun rôle IAM n'est créé : on réutilise LabRole (Learner Lab).
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Adresse qui recevra les alertes (il faudra cliquer sur le lien de confirmation SNS).
+  RoleArn:
+    Type: String
+    Description: ARN du rôle utilisé par la Lambda (Learner Lab - arn:aws:iam::<compte>:role/LabRole).
+  ReferenceJob:
+    Type: String
+    Description: Nom d'un job d'entraînement FireSense terminé (statut Completed), dont on copie la configuration.
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: ENABLED = réentraînement chaque semaine. DISABLED = seulement à la demande (par défaut).
+
+Resources:
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: firesense-alerts
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  # Autorise EventBridge et CloudWatch à publier dans le sujet
+  AlertsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertsTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: [events.amazonaws.com, cloudwatch.amazonaws.com]
+            Action: sns:Publish
+            Resource: !Ref AlertsTopic
+
+  RetrainFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: firesense-retrain
+      Runtime: python3.12
+      Handler: index.lambda_handler
+      Role: !Ref RoleArn
+      Timeout: 30
+      MemorySize: 128
+      Environment:
+        Variables:
+          REFERENCE_JOB: !Ref ReferenceJob
+      Code:
+        ZipFile: |
+          import os
+          import time
+
+          import boto3
+
+          # Champs qu'on peut recopier d'un job existant vers un nouveau job.
+          # (describe_training_job renvoie aussi des champs "résultat" - statut, dates, logs - qu'il ne faut PAS recopier.)
+          KEEP = ["AlgorithmSpecification", "RoleArn", "InputDataConfig", "OutputDataConfig", "ResourceConfig",
+                  "StoppingCondition", "HyperParameters", "Environment", "EnableNetworkIsolation",
+                  "EnableInterContainerTrafficEncryption", "EnableManagedSpotTraining"]
+
+
+          def lambda_handler(event, context):
+              sm = boto3.client("sagemaker")
+              reference = os.environ["REFERENCE_JOB"]
+              old = sm.describe_training_job(TrainingJobName=reference)
+              if old["TrainingJobStatus"] != "Completed":
+                  raise RuntimeError("Le job de référence n'est pas terminé : " + old["TrainingJobStatus"])
+              args = {key: old[key] for key in KEEP if key in old}
+              name = "firesense-retrain-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+              sm.create_training_job(TrainingJobName=name, **args)
+              return {"started": name, "copied_from": reference}
+
+  RetrainSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: firesense-retrain-weekly
+      Description: Réentraînement hebdomadaire du modèle FireSense
+      ScheduleExpression: rate(7 days)
+      State: !Ref ScheduleState
+      Targets:
+        - Arn: !GetAtt RetrainFunction.Arn
+          Id: retrain
+
+  RetrainPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RetrainFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt RetrainSchedule.Arn
+
+  # Un e-mail quand un job d'entraînement FireSense se termine (réussi, échoué ou arrêté)
+  JobStateRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: firesense-job-state
+      Description: Alerte e-mail à la fin d'un job d'entraînement FireSense
+      State: ENABLED
+      EventPattern:
+        source: [aws.sagemaker]
+        detail-type: [SageMaker Training Job State Change]
+        detail:
+          TrainingJobName:
+            - prefix: firesense-
+          TrainingJobStatus: [Completed, Failed, Stopped]
+      Targets:
+        - Arn: !Ref AlertsTopic
+          Id: email
+          InputTransformer:
+            InputPathsMap:
+              job: $.detail.TrainingJobName
+              status: $.detail.TrainingJobStatus
+              time: $.time
+            InputTemplate: '"FireSense : le job <job> est <status> (<time>)."'
+
+  # Une erreur de la Lambda (job impossible à lancer) déclenche aussi un e-mail
+  RetrainErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: firesense-retrain-errors
+      AlarmDescription: La Lambda de réentraînement a échoué
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref RetrainFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+Outputs:
+  RetrainFunctionName:
+    Value: !Ref RetrainFunction
+  AlertsTopicArn:
+    Value: !Ref AlertsTopic
