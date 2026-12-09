@@ -4,7 +4,6 @@ Pour l'activer, ajoutez dans app/dashboard.py :
     from agent_chat import show_local_agent                     (avec les autres import)
     show_local_agent(day, df.loc[df["day"] == day, "zone_id"].unique())     (tout à la fin du fichier)
 """
-import os
 import sys
 from pathlib import Path
 
@@ -31,15 +30,14 @@ def get_backend(path="data/predictions.csv"):
 def show_local_agent(day, zones):
     st.divider()
     st.subheader("🤖 Assistant FireSense")
-    st.caption("Il appelle le modèle et explique son résultat : il ne prédit rien lui-même. "
-               "La date de prévision est celle du curseur ; les chiffres cités sont contrôlés.")
+    st.caption("L’assistant explique les résultats calculés par le modèle pour le jour choisi. "
+               "Les chiffres cités sont contrôlés.")
     try:
         backend = get_backend()
     except FileNotFoundError:
         st.warning("data/predictions.csv introuvable : lancez python ml/make_predictions.py")
         return
-    llm_groq.load_env()
-    has_key = bool(os.getenv("GROQ_API_KEY"))
+    has_key = bool(llm_groq.get_api_key())
 
     # Réglages (ligne du haut)
     c1, c2 = st.columns([2, 3])

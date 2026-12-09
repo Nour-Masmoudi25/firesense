@@ -185,11 +185,13 @@ def check_llm():
                             tools=TOOL_SPECS, max_tokens=300)
     except llm_groq.LLMUnavailable as e:
         print("ÉCHEC :", e)
-        return
-    calls = msg.get("tool_calls") or []
-    print("Clé et modèle OK." if msg else "Réponse vide.")
-    print("Appel d'outil demandé :", [c["function"]["name"] for c in calls] if calls
-          else "AUCUN (le modèle a répondu directement : l'appel d'outils ne marche pas avec ce modèle)")
+        return 1
+    tools = [call["function"]["name"] for call in (msg.get("tool_calls") or [])]
+    if "conseils_prevention" not in tools:
+        print("ÉCHEC : l’outil conseils_prevention n’a pas été appelé. Outils demandés :", tools)
+        return 1
+    print("Clé et modèle OK. Outils demandés :", tools)
+    return 0
 
 
 if __name__ == "__main__":
@@ -202,8 +204,7 @@ if __name__ == "__main__":
     ap.add_argument("--predictions", default="data/predictions.csv")
     args = ap.parse_args()
     if args.check_llm:
-        check_llm()
-        sys.exit()
+        sys.exit(check_llm())
     if not args.question:
         ap.error("donnez une question (ou --check-llm)")
     out = ask(args.question, {"date": args.date, "zone": args.zone}, Backend(args.predictions), use_llm=not args.no_llm)

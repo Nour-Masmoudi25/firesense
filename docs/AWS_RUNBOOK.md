@@ -2,7 +2,8 @@
 
 Goal: run on AWS what already runs locally. The AWS Academy Learner Lab validated the S3 upload,
 training, a SageMaker endpoint test and the Lambda agent demonstration, followed by cleanup.
-Bedrock and managed streaming still need AWS validation. See the observed results
+The Learner Lab denied Bedrock and MSK. We verified a managed streaming alternative
+on AWS with [Kinesis and Lambda](AWS_KINESIS.md). See the SageMaker and Lambda results
 in [the agent instructions](AWS_AGENT.md).
 If a step fails, read the error instead of retrying blindly.
 

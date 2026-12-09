@@ -29,14 +29,22 @@ def load_env(path=".env"):
                 os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+def get_api_key():
+    """Charge la clé locale si elle a été renseignée."""
+    load_env()
+    key = os.getenv("GROQ_API_KEY", "").strip()
+    if key and key != "votre_cle_ici":
+        return key
+    return None
+
+
 def chat(messages, tools=None, timeout=30, max_tokens=800):
     """Envoie la conversation, renvoie le message de réponse (dict avec 'content' et/ou 'tool_calls')."""
-    import requests   # importé ici : le mode sans LLM n'en a pas besoin
-
-    load_env()
-    key = os.getenv("GROQ_API_KEY")
+    key = get_api_key()
     if not key:
         raise LLMUnavailable("GROQ_API_KEY absente (mettez-la dans .env)")
+    import requests   # importé ici : le mode sans LLM n'en a pas besoin
+
     body = {"model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"), "messages": messages,
             "temperature": 0, "max_tokens": max_tokens}
     if os.getenv("GROQ_REASONING_EFFORT"):

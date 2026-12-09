@@ -26,6 +26,11 @@ La fonction Lambda, l'endpoint, sa configuration, le modèle SageMaker enregistr
 et l'objet S3 d'inférence temporaire ont tous été supprimés. L'audit final a réussi.
 Le lab refuse l'inspection MSK. Le dataset et l'archive du modèle entraîné restent dans S3.
 
+Le 7 décembre 2026, l'audit en lecture seule en `us-east-1` a confirmé zéro endpoint actif.
+La recherche par préfixe n'a retourné aucun workflow SageMaker Pipelines FireSense.
+Le catalogue Bedrock, la liste des agents Bedrock, la disponibilité de Nova Lite et
+l'inventaire MSK ont renvoyé `AccessDeniedException`.
+
 ## Entraînement et test SageMaker
 
 Suivre les étapes S3 et IAM du [runbook](AWS_RUNBOOK.md) dans l'ordre. Stocker le fichier

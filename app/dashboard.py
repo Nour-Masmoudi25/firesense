@@ -1,13 +1,7 @@
-"""Tableau de bord FireSense Tunisie : carte du risque d'incendie du lendemain, par zone.
-
-Il lit data/predictions.csv (produit par ml/make_predictions.py). Rien d'autre.
-Plus tard, la même interface pourra lire le modèle sur SageMaker : seule la fonction
-`load_predictions` changera.
+"""Tableau de bord FireSense Tunisie : carte du risque J+1, assistant et rejeu Kinesis.
 
 Lancer :  streamlit run app/dashboard.py
 """
-from agent_panel import show_agent
-from agent_chat import show_local_agent
 import time
 from datetime import timedelta
 
@@ -16,6 +10,8 @@ import pydeck as pdk
 import streamlit as st
 
 from agent_panel import show_agent
+from agent_chat import show_local_agent
+from kinesis_panel import show_kinesis_demo
 
 LEVELS = ["faible", "modéré", "élevé", "très élevé"]
 # Couleur de remplissage RGBA par niveau. "faible" est presque transparent pour que
@@ -101,7 +97,14 @@ def show_day(df, day, show_fires, title_box, zone_box, details_box, fire_points=
 
 # ------------------------------------------------------------- page
 st.set_page_config(page_title="FireSense Tunisie", layout="wide")
-st.title("🔥 FireSense Tunisie : risque d'incendie de végétation, J+1")
+st.title("🔥 FireSense Tunisie")
+views = {"carte": "Carte et assistant", "kinesis": "Démo Kinesis"}
+view = st.radio("Vue FireSense", list(views), format_func=views.get, horizontal=True,
+                index=int(st.query_params.get("vue") == "kinesis"), label_visibility="collapsed")
+if view == "kinesis":
+    show_kinesis_demo()
+    st.stop()
+
 st.caption("Pour chaque zone de 0,25° du nord de la Tunisie : niveau de risque qu'un feu de végétation "
            "soit détecté LE LENDEMAIN. Ce sont des niveaux relatifs, pas des certitudes.")
 
