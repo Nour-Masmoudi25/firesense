@@ -1,0 +1,299 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  FireSense - orchestration du réentraînement avec AWS Step Functions.
+  Une machine à états enchaîne : vérifier les données -> entraîner sur SageMaker -> évaluer (portail de
+  qualité sur la VALIDATION) -> publier une copie versionnée du modèle dans S3 -> prévenir par e-mail.
+  Si le modèle est moins bon que le seuil, il n'est PAS publié (e-mail "refusé"). Toute erreur envoie un
+  e-mail d'échec. Aucun rôle IAM n'est créé : on réutilise LabRole (Learner Lab).
+  Limite assumée : "publier" = copier le modèle dans S3. L'endpoint n'est pas redéployé automatiquement.
+
+Parameters:
+  RoleArn:
+    Type: String
+    Description: ARN du rôle utilisé par la machine à états et la Lambda (Learner Lab - arn:aws:iam::<compte>:role/LabRole).
+  AlertTopicArn:
+    Type: String
+    Description: Sujet SNS des e-mails (firesense-alerts, sortie de la pile firesense-mlops).
+  BucketName:
+    Type: String
+    Description: Bucket S3 qui contient train/dataset.csv.gz et code/firesense-tuning-source.tar.gz (firesense-clean-<compte>).
+  TrainingImage:
+    Type: String
+    Description: Image scikit-learn de SageMaker (la même que celle d'un job FireSense terminé).
+  MinValidAucPr:
+    Type: String
+    Default: "0.15"
+    Description: Seuil de publication sur l'AUC-PR de VALIDATION (la régression logistique actuelle fait 0,1562).
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: ENABLED = une exécution par semaine. DISABLED = seulement à la demande (par défaut).
+
+Resources:
+  # Lit les métriques du job terminé et décide : publier ou refuser. Le TEST n'est que rapporté.
+  EvaluateFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: firesense-pipeline-evaluate
+      Runtime: python3.12
+      Handler: index.lambda_handler
+      Role: !Ref RoleArn
+      Timeout: 30
+      MemorySize: 128
+      Environment:
+        Variables:
+          MIN_VALID_AUC_PR: !Ref MinValidAucPr
+      Code:
+        ZipFile: |
+          import os
+
+          import boto3
+
+
+          def lambda_handler(event, context):
+              job_name = event["job"]
+              minimum = float(os.environ["MIN_VALID_AUC_PR"])
+              job = boto3.client("sagemaker").describe_training_job(TrainingJobName=job_name)
+              if job["TrainingJobStatus"] != "Completed":
+                  raise RuntimeError("Job non terminé : " + job["TrainingJobStatus"])
+
+              # SageMaker a lu ces valeurs dans les journaux de ml/sm_train.py
+              metrics = {m["MetricName"]: m["Value"] for m in job.get("FinalMetricDataList", [])}
+              if "valid_auc_pr" not in metrics:
+                  raise RuntimeError("Métrique valid_auc_pr introuvable pour " + job_name)
+              valid = round(float(metrics["valid_auc_pr"]), 4)
+              test = round(float(metrics["test_auc_pr"]), 4) if "test_auc_pr" in metrics else None
+
+              # Décision sur la VALIDATION seulement : le test (2024-2025) n'est jamais utilisé pour choisir.
+              passed = valid >= minimum
+              uri = job["ModelArtifacts"]["S3ModelArtifacts"]           # s3://bucket/cle
+              model_source = uri.replace("s3://", "", 1)                # bucket/cle (format de copy_object)
+              test_text = "non disponible" if test is None else str(test)
+              if passed:
+                  message = (f"FireSense : le modèle du job {job_name} est publié. AUC-PR validation {valid} "
+                             f"(seuil {minimum}), AUC-PR test {test_text} (contrôle seulement). "
+                             "Copie versionnée dans S3 ; l'endpoint n'est pas redéployé automatiquement.")
+              else:
+                  message = (f"FireSense : le modèle du job {job_name} est REFUSÉ. AUC-PR validation {valid} "
+                             f"sous le seuil {minimum}. Rien n'a été publié.")
+              return {"valid_auc_pr": valid, "test_auc_pr": test, "passed": passed,
+                      "model_source": model_source, "message": message}
+
+  PipelineStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: firesense-pipeline
+      StateMachineType: STANDARD
+      RoleArn: !Ref RoleArn
+      DefinitionSubstitutions:
+        Bucket: !Ref BucketName
+        TopicArn: !Ref AlertTopicArn
+        Region: !Ref AWS::Region
+        RoleArn: !Ref RoleArn
+        TrainingImage: !Ref TrainingImage
+        EvaluateArn: !GetAtt EvaluateFunction.Arn
+      Definition:
+        Comment: "FireSense - données, entraînement, évaluation, publication, e-mail"
+        StartAt: CheckDataset
+        States:
+          # 1) Le jeu de données d'entraînement existe-t-il dans S3 ?
+          CheckDataset:
+            Type: Task
+            Resource: arn:aws:states:::aws-sdk:s3:headObject
+            Parameters:
+              Bucket: ${Bucket}
+              Key: train/dataset.csv.gz
+            ResultPath: $.dataset
+            Catch:
+              - ErrorEquals: [States.ALL]
+                ResultPath: $.error
+                Next: NotifyFailed
+            Next: NameJob
+
+          # Le nom du job vient du nom de l'exécution : un nom unique par exécution.
+          NameJob:
+            Type: Pass
+            Parameters:
+              job_name.$: "States.Format('firesense-pipe-{}', $$.Execution.Name)"
+            ResultPath: $.run
+            Next: TrainModel
+
+          # 2) Lancer le job d'entraînement SageMaker (script ml/sm_train.py, régression logistique par défaut)
+          TrainModel:
+            Type: Task
+            Resource: arn:aws:states:::aws-sdk:sagemaker:createTrainingJob
+            Parameters:
+              TrainingJobName.$: $.run.job_name
+              AlgorithmSpecification:
+                TrainingImage: ${TrainingImage}
+                TrainingInputMode: File
+                MetricDefinitions:
+                  - Name: valid_auc_pr
+                    Regex: 'valid_auc_pr: ([0-9\.]+)'
+                  - Name: valid_roc_auc
+                    Regex: 'valid_roc_auc: ([0-9\.]+)'
+                  - Name: test_auc_pr
+                    Regex: 'test_auc_pr: ([0-9\.]+)'
+              RoleArn: ${RoleArn}
+              HyperParameters:
+                sagemaker_program: '"sm_train.py"'
+                sagemaker_submit_directory: '"s3://${Bucket}/code/firesense-tuning-source.tar.gz"'
+                sagemaker_region: '"${Region}"'
+                model: '"logistic"'
+              InputDataConfig:
+                - ChannelName: train
+                  DataSource:
+                    S3DataSource:
+                      S3DataType: S3Prefix
+                      S3Uri: s3://${Bucket}/train/dataset.csv.gz
+                      S3DataDistributionType: FullyReplicated
+              OutputDataConfig:
+                S3OutputPath: s3://${Bucket}/pipeline
+              ResourceConfig:
+                InstanceType: ml.m5.large
+                InstanceCount: 1
+                VolumeSizeInGB: 10
+              StoppingCondition:
+                MaxRuntimeInSeconds: 900
+            ResultPath: $.train
+            Catch:
+              - ErrorEquals: [States.ALL]
+                ResultPath: $.error
+                Next: NotifyFailed
+            Next: WaitForTraining
+
+          # 3) Attendre, puis demander l'état du job, jusqu'à ce qu'il soit terminé
+          WaitForTraining:
+            Type: Wait
+            Seconds: 30
+            Next: CheckTraining
+
+          CheckTraining:
+            Type: Task
+            Resource: arn:aws:states:::aws-sdk:sagemaker:describeTrainingJob
+            Parameters:
+              TrainingJobName.$: $.run.job_name
+            ResultSelector:
+              status.$: $.TrainingJobStatus
+            ResultPath: $.training
+            Catch:
+              - ErrorEquals: [States.ALL]
+                ResultPath: $.error
+                Next: NotifyFailed
+            Next: TrainingDone
+
+          TrainingDone:
+            Type: Choice
+            Choices:
+              - Variable: $.training.status
+                StringEquals: Completed
+                Next: Evaluate
+              - Variable: $.training.status
+                StringEquals: Failed
+                Next: NotifyFailed
+              - Variable: $.training.status
+                StringEquals: Stopped
+                Next: NotifyFailed
+            Default: WaitForTraining
+
+          # 4) Lire les métriques et décider (portail de qualité sur la validation)
+          Evaluate:
+            Type: Task
+            Resource: arn:aws:states:::lambda:invoke
+            Parameters:
+              FunctionName: ${EvaluateArn}
+              Payload:
+                job.$: $.run.job_name
+            ResultSelector:
+              valid_auc_pr.$: $.Payload.valid_auc_pr
+              test_auc_pr.$: $.Payload.test_auc_pr
+              passed.$: $.Payload.passed
+              model_source.$: $.Payload.model_source
+              message.$: $.Payload.message
+            ResultPath: $.evaluation
+            Retry:
+              - ErrorEquals: [Lambda.ServiceException, Lambda.TooManyRequestsException]
+                IntervalSeconds: 5
+                MaxAttempts: 2
+                BackoffRate: 2
+            Catch:
+              - ErrorEquals: [States.ALL]
+                ResultPath: $.error
+                Next: NotifyFailed
+            Next: QualityGate
+
+          QualityGate:
+            Type: Choice
+            Choices:
+              - Variable: $.evaluation.passed
+                BooleanEquals: true
+                Next: PublishModel
+            Default: NotifyRejected
+
+          # 5) Publier = copier le modèle dans un dossier versionné (un dossier par job)
+          PublishModel:
+            Type: Task
+            Resource: arn:aws:states:::aws-sdk:s3:copyObject
+            Parameters:
+              Bucket: ${Bucket}
+              Key.$: "States.Format('models/pipeline/{}/model.tar.gz', $.run.job_name)"
+              CopySource.$: $.evaluation.model_source
+              ServerSideEncryption: AES256
+            ResultPath: $.published
+            Catch:
+              - ErrorEquals: [States.ALL]
+                ResultPath: $.error
+                Next: NotifyFailed
+            Next: NotifyPublished
+
+          # 6) E-mails (texte sans accent dans le sujet : SNS exige de l'ASCII)
+          NotifyPublished:
+            Type: Task
+            Resource: arn:aws:states:::sns:publish
+            Parameters:
+              TopicArn: ${TopicArn}
+              Subject: FireSense pipeline - modele publie
+              Message.$: $.evaluation.message
+            End: true
+
+          NotifyRejected:
+            Type: Task
+            Resource: arn:aws:states:::sns:publish
+            Parameters:
+              TopicArn: ${TopicArn}
+              Subject: FireSense pipeline - modele refuse
+              Message.$: $.evaluation.message
+            End: true
+
+          NotifyFailed:
+            Type: Task
+            Resource: arn:aws:states:::sns:publish
+            Parameters:
+              TopicArn: ${TopicArn}
+              Subject: FireSense pipeline - echec
+              Message.$: "States.Format('FireSense pipeline - echec de l execution {}. Details dans Step Functions, onglet Executions.', $$.Execution.Name)"
+            Next: PipelineFailed
+
+          PipelineFailed:
+            Type: Fail
+            Error: FireSensePipelineFailed
+            Cause: "Une étape a échoué, voir l'historique de l'exécution."
+
+  PipelineSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: firesense-pipeline-weekly
+      Description: Une exécution du pipeline FireSense par semaine
+      ScheduleExpression: rate(7 days)
+      State: !Ref ScheduleState
+      Targets:
+        - Arn: !Ref PipelineStateMachine
+          Id: pipeline
+          RoleArn: !Ref RoleArn
+
+Outputs:
+  StateMachineArn:
+    Value: !Ref PipelineStateMachine
+  EvaluateFunctionName:
+    Value: !Ref EvaluateFunction
