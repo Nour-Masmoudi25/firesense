@@ -13,6 +13,7 @@
 # Coût estimé : t3.small ~ 0,02 $/h + IP publique ~ 0,005 $/h  =>  ~ 0,08 $ pour 3 heures.
 # Pour tout supprimer avant l'heure : bash infra/ec2_dashboard_stop.sh
 set -euo pipefail
+trap 'echo "Échec. Pour nettoyer ce qui a pu être créé : bash infra/ec2_dashboard_stop.sh"' ERR
 
 MY_IP="${1:?Usage : bash infra/ec2_dashboard_start.sh <ton_ip_publique> [heures]}"
 HOURS="${2:-3}"
@@ -34,8 +35,19 @@ fi
 AMI=$(aws ssm get-parameters --names /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
   --query "Parameters[0].Value" --output text)
 VPC=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query "Vpcs[0].VpcId" --output text)
-SUBNET=$(aws ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC" Name=default-for-az,Values=true \
-  --query "Subnets[0].SubnetId" --output text)
+# Certaines zones (ex. us-east-1e) n'ont pas ce type de machine : on prend un sous-réseau d'une zone qui l'a.
+TYPE="t3.small"
+ZONES=$(aws ec2 describe-instance-type-offerings --location-type availability-zone \
+  --filters "Name=instance-type,Values=$TYPE" --query "InstanceTypeOfferings[].Location" --output text)
+SUBNET="None"
+for ZONE in $ZONES; do
+  SUBNET=$(aws ec2 describe-subnets \
+    --filters "Name=vpc-id,Values=$VPC" Name=default-for-az,Values=true "Name=availability-zone,Values=$ZONE" \
+    --query "Subnets[0].SubnetId" --output text)
+  [ "$SUBNET" != "None" ] && break
+done
+[ "$SUBNET" != "None" ] || { echo "Aucun sous-réseau par défaut dans une zone qui propose $TYPE."; exit 1; }
+echo "Zone choisie : $ZONE ($SUBNET)"
 
 # Pare-feu : seulement le port 8501, seulement depuis ton IP.
 SG=$(aws ec2 create-security-group --group-name "$NAME" --vpc-id "$VPC" \
@@ -56,7 +68,7 @@ gunzip -c share/predictions.csv.gz > data/predictions.csv
 nohup streamlit run app/dashboard.py --server.port 8501 --server.address 0.0.0.0 --server.headless true > /var/log/streamlit.log 2>&1 &
 "
 
-ID=$(aws ec2 run-instances --image-id "$AMI" --instance-type t3.small --subnet-id "$SUBNET" \
+ID=$(aws ec2 run-instances --image-id "$AMI" --instance-type "$TYPE" --subnet-id "$SUBNET" \
   --security-group-ids "$SG" --associate-public-ip-address \
   --instance-initiated-shutdown-behavior terminate --metadata-options HttpTokens=required \
   --user-data "$USERDATA" \

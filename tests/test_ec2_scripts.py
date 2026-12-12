@@ -40,6 +40,11 @@ class Ec2ScriptTests(unittest.TestCase):
         self.assertNotIn("0.0.0.0/0", START)
         self.assertEqual(len(re.findall(r"authorize-security-group-ingress", START)), 1)
 
+    def test_zone_is_chosen_among_zones_offering_the_instance_type(self):
+        self.assertIn("describe-instance-type-offerings", START)
+        self.assertIn('--instance-type "$TYPE"', START)
+        self.assertLess(START.index("describe-instance-type-offerings"), START.index("create-security-group"))
+
     def test_start_script_never_deletes(self):
         for word in ("terminate-instances", "delete-security-group", "rb --force"):
             self.assertNotIn(word, START)
