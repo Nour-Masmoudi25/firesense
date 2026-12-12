@@ -62,7 +62,7 @@ dnf install -y git python3-pip
 cd /home/ec2-user
 git clone --depth 1 https://github.com/Nour-Masmoudi25/firesense.git
 cd firesense
-pip3 install streamlit pandas numpy boto3 requests
+pip3 install --ignore-installed streamlit pandas numpy boto3 requests
 mkdir -p data
 gunzip -c share/predictions.csv.gz > data/predictions.csv
 nohup streamlit run app/dashboard.py --server.port 8501 --server.address 0.0.0.0 --server.headless true > /var/log/streamlit.log 2>&1 &

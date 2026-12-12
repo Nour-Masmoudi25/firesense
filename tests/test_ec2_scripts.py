@@ -45,6 +45,10 @@ class Ec2ScriptTests(unittest.TestCase):
         self.assertIn('--instance-type "$TYPE"', START)
         self.assertLess(START.index("describe-instance-type-offerings"), START.index("create-security-group"))
 
+    def test_pip_ignores_system_packages_installed_by_rpm(self):
+        # sans cela, pip échoue sur "Cannot uninstall requests ... installed by rpm" et streamlit n'est pas installé
+        self.assertIn("pip3 install --ignore-installed streamlit", START)
+
     def test_start_script_never_deletes(self):
         for word in ("terminate-instances", "delete-security-group", "rb --force"):
             self.assertNotIn(word, START)
