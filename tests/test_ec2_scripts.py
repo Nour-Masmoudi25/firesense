@@ -53,6 +53,18 @@ class Ec2ScriptTests(unittest.TestCase):
         self.assertIn("gunzip -c share/fire_points.csv.gz > data/fire_points.csv", START)
         self.assertIn("[ -f share/fire_points.csv.gz ]", START)   # sans le fichier, l'appli reste en mode "centre des zones"
 
+    def test_groq_key_comes_from_environment_and_is_never_printed(self):
+        self.assertIn('GROQ_KEY="${GROQ_API_KEY:-}"', START)
+        self.assertNotRegex(START, r"gsk_[A-Za-z0-9]{6,}")                 # aucune vraie clé écrite dans le fichier
+        for line in START.splitlines():
+            if line.strip().startswith(("echo", "printf")) and "$GROQ_KEY" in line:
+                self.fail(f"la clé ne doit jamais être affichée : {line}")
+        self.assertIn("chmod 600 .env", START)
+
+    def test_groq_key_is_validated_before_going_into_the_machine_script(self):
+        self.assertIn("^[A-Za-z0-9_-]+$", START)
+        self.assertLess(START.index("^[A-Za-z0-9_-]+$"), START.index("USERDATA="))
+
     def test_start_script_never_deletes(self):
         for word in ("terminate-instances", "delete-security-group", "rb --force"):
             self.assertNotIn(word, START)
