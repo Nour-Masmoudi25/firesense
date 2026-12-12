@@ -8,11 +8,24 @@ import unittest
 from pathlib import Path
 
 INFRA = Path(__file__).resolve().parents[1] / "infra"
+
+
+def bash_works():
+    """Sur Windows sans distribution Linux, bash existe mais ne démarre pas : on saute alors ces tests."""
+    try:
+        result = subprocess.run(["bash", "-c", "echo ok"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.stdout.strip() == "ok"
+
+
+HAS_BASH = bash_works()
 START = (INFRA / "ec2_dashboard_start.sh").read_text(encoding="utf-8")
 STOP = (INFRA / "ec2_dashboard_stop.sh").read_text(encoding="utf-8")
 
 
 class Ec2ScriptTests(unittest.TestCase):
+    @unittest.skipUnless(HAS_BASH, "bash indisponible sur cette machine")
     def test_bash_syntax_is_valid(self):
         for name in ("ec2_dashboard_start.sh", "ec2_dashboard_stop.sh"):
             result = subprocess.run(["bash", "-n", str(INFRA / name)], capture_output=True, text=True)
@@ -36,6 +49,7 @@ class Ec2ScriptTests(unittest.TestCase):
         self.assertNotIn("s3 rb", STOP)
         self.assertNotIn("delete-stack", STOP)
 
+    @unittest.skipUnless(HAS_BASH, "bash indisponible sur cette machine")
     def test_start_refuses_a_bad_ip_without_calling_aws(self):
         result = subprocess.run(["bash", str(INFRA / "ec2_dashboard_start.sh"), "pas-une-ip"],
                                 capture_output=True, text=True)
