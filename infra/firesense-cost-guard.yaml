@@ -1,0 +1,161 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  FireSense - gardien de coûts. Une Lambda s'exécute chaque heure et SUPPRIME les ressources FireSense
+  qui coûtent tant qu'elles existent et qui traînent trop longtemps : endpoints SageMaker, flux Kinesis,
+  machines EC2 (nom commençant par "firesense-") et jobs d'entraînement trop longs. Elle ne touche JAMAIS
+  aux ressources dont le nom ne commence pas par "firesense-" (donc pas à celles du Learner Lab).
+  Un e-mail SNS est envoyé quand elle agit. Aucun rôle IAM n'est créé : on réutilise LabRole.
+
+Parameters:
+  RoleArn:
+    Type: String
+    Description: ARN du rôle utilisé par la Lambda (Learner Lab - arn:aws:iam::<compte>:role/LabRole).
+  AlertTopicArn:
+    Type: String
+    Description: Sujet SNS qui reçoit l'e-mail quand le gardien supprime quelque chose (firesense-alerts).
+  MaxEndpointHours:
+    Type: Number
+    Default: 2
+    Description: Un endpoint SageMaker firesense-* plus vieux que ça est supprimé (il coûte ~0,1 $/h).
+  MaxStreamHours:
+    Type: Number
+    Default: 2
+    Description: Un flux Kinesis firesense-* plus vieux que ça est supprimé (0,015 $/h par shard).
+  MaxEc2Hours:
+    Type: Number
+    Default: 4
+    Description: Une machine EC2 nommée firesense-* plus vieille que ça est supprimée (filet de secours).
+  MaxTrainingHours:
+    Type: Number
+    Default: 3
+    Description: Un job d'entraînement firesense-* encore en cours après ça est arrêté.
+
+Resources:
+  GuardFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: firesense-cost-guard
+      Runtime: python3.12
+      Handler: index.lambda_handler
+      Role: !Ref RoleArn
+      Timeout: 60
+      MemorySize: 128
+      Environment:
+        Variables:
+          TOPIC_ARN: !Ref AlertTopicArn
+          MAX_ENDPOINT_HOURS: !Ref MaxEndpointHours
+          MAX_STREAM_HOURS: !Ref MaxStreamHours
+          MAX_EC2_HOURS: !Ref MaxEc2Hours
+          MAX_TRAINING_HOURS: !Ref MaxTrainingHours
+          DRY_RUN: "false"
+      Code:
+        ZipFile: |
+          import os
+          from datetime import datetime, timedelta, timezone
+
+          import boto3
+
+          PREFIX = "firesense-"      # on ne touche qu'aux ressources FireSense
+
+
+          def too_old(start, hours, now):
+              return now - start > timedelta(hours=hours)
+
+
+          def lambda_handler(event, context):
+              # "dry_run": true dans l'événement = on liste ce qui SERAIT supprimé, sans rien supprimer
+              dry = bool((event or {}).get("dry_run", os.environ.get("DRY_RUN", "false") == "true"))
+              now = datetime.now(timezone.utc)
+              actions, errors = [], []
+              sm = boto3.client("sagemaker")
+              kinesis = boto3.client("kinesis")
+              ec2 = boto3.client("ec2")
+
+              def attempt(label, check):
+                  """Un problème sur un service ne doit pas empêcher de vérifier les autres."""
+                  try:
+                      check()
+                  except Exception as error:  # noqa: BLE001
+                      errors.append(label + " : " + type(error).__name__ + " " + str(error)[:120])
+
+              def endpoints():
+                  for page in sm.get_paginator("list_endpoints").paginate():
+                      for item in page["Endpoints"]:
+                          name = item["EndpointName"]
+                          if not name.startswith(PREFIX) or item["EndpointStatus"] == "Deleting":
+                              continue
+                          if too_old(item["CreationTime"], float(os.environ["MAX_ENDPOINT_HOURS"]), now):
+                              actions.append("endpoint SageMaker supprimé : " + name)
+                              if not dry:
+                                  sm.delete_endpoint(EndpointName=name)
+
+              def trainings():
+                  pages = sm.get_paginator("list_training_jobs").paginate(StatusEquals="InProgress")
+                  for page in pages:
+                      for item in page["TrainingJobSummaries"]:
+                          name = item["TrainingJobName"]
+                          if name.startswith(PREFIX) and too_old(item["CreationTime"], float(os.environ["MAX_TRAINING_HOURS"]), now):
+                              actions.append("job d'entraînement arrêté : " + name)
+                              if not dry:
+                                  sm.stop_training_job(TrainingJobName=name)
+
+              def streams():
+                  for page in kinesis.get_paginator("list_streams").paginate():
+                      for name in page["StreamNames"]:
+                          if not name.startswith(PREFIX):
+                              continue
+                          summary = kinesis.describe_stream_summary(StreamName=name)["StreamDescriptionSummary"]
+                          if too_old(summary["StreamCreationTimestamp"], float(os.environ["MAX_STREAM_HOURS"]), now):
+                              actions.append("flux Kinesis supprimé : " + name)
+                              if not dry:
+                                  kinesis.delete_stream(StreamName=name, EnforceConsumerDeletion=True)
+
+              def machines():
+                  filters = [{"Name": "tag:Name", "Values": [PREFIX + "*"]},
+                             {"Name": "instance-state-name", "Values": ["pending", "running"]}]
+                  for page in ec2.get_paginator("describe_instances").paginate(Filters=filters):
+                      for reservation in page["Reservations"]:
+                          for item in reservation["Instances"]:
+                              if too_old(item["LaunchTime"], float(os.environ["MAX_EC2_HOURS"]), now):
+                                  actions.append("machine EC2 supprimée : " + item["InstanceId"])
+                                  if not dry:
+                                      ec2.terminate_instances(InstanceIds=[item["InstanceId"]])
+
+              attempt("SageMaker endpoints", endpoints)
+              attempt("SageMaker jobs", trainings)
+              attempt("Kinesis", streams)
+              attempt("EC2", machines)
+
+              topic = os.environ.get("TOPIC_ARN")
+              if (actions or errors) and topic and not dry:
+                  lines = (["FireSense : le gardien de coûts a agi."] if actions else ["FireSense : le gardien de coûts a rencontré un problème."])
+                  message = "\n".join(lines + actions + errors)
+                  try:
+                      boto3.client("sns").publish(TopicArn=topic, Subject="FireSense : garde-couts", Message=message)
+                  except Exception as error:  # noqa: BLE001
+                      errors.append("SNS : " + type(error).__name__)
+              print({"dry_run": dry, "actions": actions, "errors": errors})
+              return {"dry_run": dry, "actions": actions, "errors": errors}
+
+  GuardSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: firesense-cost-guard-hourly
+      Description: Lance le gardien de coûts FireSense chaque heure
+      ScheduleExpression: rate(1 hour)
+      State: ENABLED
+      Targets:
+        - Id: guard
+          Arn: !GetAtt GuardFunction.Arn
+
+  GuardPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GuardFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt GuardSchedule.Arn
+
+Outputs:
+  GuardFunctionName:
+    Value: !Ref GuardFunction
