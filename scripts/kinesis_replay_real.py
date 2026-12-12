@@ -99,6 +99,16 @@ def read_slice(real_dir):
     return out
 
 
+def read_slice_zip(path):
+    """Lit directement le zip de la période (utilisé par le dashboard, sans décompresser)."""
+    out = {}
+    with zipfile.ZipFile(path) as archive:
+        for kind, name in (("fires", "real/fires.csv"), ("weather", "real/weather.csv")):
+            with archive.open(name) as raw:
+                out[kind] = list(csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8", newline="")))
+    return out
+
+
 # ------------------------------------------------------------- lots envoyés à Kinesis
 def build_payloads(data, start, end):
     """Un lot par (jour, type), comme dans la démo : {"kind", "date", "rows"}."""
@@ -122,6 +132,12 @@ def expected_counts(payloads, grid):
         day, kind, _columns, cleaned = transform_day(payload, grid)
         out[kind, day] = (len(payload["rows"]), len(cleaned))
     return out
+
+
+def daily_fire_stats(expected):
+    """Détections brutes et conservées, jour par jour (pour le graphique du dashboard)."""
+    return [{"date": day, "brutes": raw, "conservees": kept}
+            for (kind, day), (raw, kept) in sorted(expected.items(), key=lambda x: x[0][1]) if kind == "fires"]
 
 
 def list_keys(s3, bucket, prefix):

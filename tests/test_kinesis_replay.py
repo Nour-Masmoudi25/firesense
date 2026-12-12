@@ -97,6 +97,29 @@ class ReplayTests(unittest.TestCase):
         data = replay.read_slice(self.tmp / "real")
         self.assertEqual((len(data["fires"]), len(data["weather"])), (2, 2))
 
+    def test_read_slice_zip_gives_same_rows_as_unzipped_files(self):
+        out = self.tmp / "slice.zip"
+        replay.pack_slice(out, self.args())
+        data = replay.read_slice_zip(out)
+        self.assertEqual((len(data["fires"]), len(data["weather"])), (2, 2))
+        self.assertEqual(data["fires"][0]["acq_date"], "2024-08-02")
+
+    def test_daily_fire_stats_lists_fires_only_in_day_order(self):
+        _, expected, _ = self.run_lambda_locally()
+        self.assertEqual(replay.daily_fire_stats(expected), [
+            {"date": "2024-08-01", "brutes": 0, "conservees": 0},
+            {"date": "2024-08-02", "brutes": 2, "conservees": 1},
+            {"date": "2024-08-03", "brutes": 0, "conservees": 0}])
+
+    @unittest.skipUnless((Path(__file__).resolve().parents[1] / "share/kinesis_real_2024-08.zip").exists(),
+                         "tranche réelle absente de share/")
+    def test_real_slice_matches_the_totals_verified_on_aws(self):
+        """Le calcul local de la tranche réelle doit redonner 9 094 lignes brutes -> 8 454 conservées."""
+        data = replay.read_slice_zip(Path(__file__).resolve().parents[1] / "share/kinesis_real_2024-08.zip")
+        expected = replay.expected_counts(replay.build_payloads(data, "2024-08-01", "2024-08-31"), self.grid)
+        self.assertEqual(len(expected), 62)
+        self.assertEqual((sum(r for r, _ in expected.values()), sum(k for _, k in expected.values())), (9094, 8454))
+
     def test_payloads_one_per_day_and_kind_even_when_empty(self):
         data = {"fires": [], "weather": []}
         payloads = replay.build_payloads(data, "2024-08-01", "2024-08-03")
