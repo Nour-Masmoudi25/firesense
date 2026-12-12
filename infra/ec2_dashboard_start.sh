@@ -65,6 +65,7 @@ cd firesense
 pip3 install --ignore-installed streamlit pandas numpy boto3 requests
 mkdir -p data
 gunzip -c share/predictions.csv.gz > data/predictions.csv
+[ -f share/fire_points.csv.gz ] && gunzip -c share/fire_points.csv.gz > data/fire_points.csv
 nohup streamlit run app/dashboard.py --server.port 8501 --server.address 0.0.0.0 --server.headless true > /var/log/streamlit.log 2>&1 &
 "
 

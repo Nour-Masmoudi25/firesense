@@ -49,6 +49,10 @@ class Ec2ScriptTests(unittest.TestCase):
         # sans cela, pip échoue sur "Cannot uninstall requests ... installed by rpm" et streamlit n'est pas installé
         self.assertIn("pip3 install --ignore-installed streamlit", START)
 
+    def test_exact_fire_points_are_loaded_when_present(self):
+        self.assertIn("gunzip -c share/fire_points.csv.gz > data/fire_points.csv", START)
+        self.assertIn("[ -f share/fire_points.csv.gz ]", START)   # sans le fichier, l'appli reste en mode "centre des zones"
+
     def test_start_script_never_deletes(self):
         for word in ("terminate-instances", "delete-security-group", "rb --force"):
             self.assertNotIn(word, START)
