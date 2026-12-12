@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Lance le dashboard FireSense sur UNE machine EC2, sans toucher au code de l'appli.
+#
+# Garde-fous de coût :
+#   - la machine s'ÉTEINT TOUTE SEULE après HEURES heures (3 par défaut) : "shutdown" dans la machine
+#     + comportement "terminate" => elle est SUPPRIMÉE, même si tu oublies tout.
+#   - le port 8501 n'est ouvert qu'à TON adresse IP (/32), jamais à tout Internet.
+#
+# Usage (dans CloudShell, dossier du dépôt) :
+#   bash infra/ec2_dashboard_start.sh <ton_adresse_ip_publique> [heures]
+# Ton IP : ouvre https://checkip.amazonaws.com dans le navigateur de TON PC (pas dans CloudShell).
+#
+# Coût estimé : t3.small ~ 0,02 $/h + IP publique ~ 0,005 $/h  =>  ~ 0,08 $ pour 3 heures.
+# Pour tout supprimer avant l'heure : bash infra/ec2_dashboard_stop.sh
+set -euo pipefail
+
+MY_IP="${1:?Usage : bash infra/ec2_dashboard_start.sh <ton_ip_publique> [heures]}"
+HOURS="${2:-3}"
+export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
+NAME="firesense-dashboard"
+
+[[ "$MY_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "IP invalide : $MY_IP"; exit 1; }
+[[ "$HOURS" =~ ^[1-9][0-9]?$ ]] || { echo "Heures invalides : $HOURS (1 à 99)"; exit 1; }
+
+# Si une machine du même nom existe déjà, on s'arrête (pas de doublon qui coûte).
+EXISTING=$(aws ec2 describe-instances \
+  --filters "Name=tag:Name,Values=$NAME" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+  --query "Reservations[].Instances[].InstanceId" --output text)
+if [ -n "$EXISTING" ]; then
+  echo "Une machine $NAME existe déjà ($EXISTING). Lance d'abord : bash infra/ec2_dashboard_stop.sh"
+  exit 1
+fi
+
+AMI=$(aws ssm get-parameters --names /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+  --query "Parameters[0].Value" --output text)
+VPC=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query "Vpcs[0].VpcId" --output text)
+SUBNET=$(aws ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC" Name=default-for-az,Values=true \
+  --query "Subnets[0].SubnetId" --output text)
+
+# Pare-feu : seulement le port 8501, seulement depuis ton IP.
+SG=$(aws ec2 create-security-group --group-name "$NAME" --vpc-id "$VPC" \
+  --description "FireSense dashboard : port 8501, une seule IP" --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$SG" --protocol tcp --port 8501 \
+  --cidr "$MY_IP/32" >/dev/null
+
+# Script exécuté par la machine au démarrage (en root).
+USERDATA="#!/bin/bash
+shutdown -P +$((HOURS * 60))
+dnf install -y git python3-pip
+cd /home/ec2-user
+git clone --depth 1 https://github.com/Nour-Masmoudi25/firesense.git
+cd firesense
+pip3 install streamlit pandas numpy boto3 requests
+mkdir -p data
+gunzip -c share/predictions.csv.gz > data/predictions.csv
+nohup streamlit run app/dashboard.py --server.port 8501 --server.address 0.0.0.0 --server.headless true > /var/log/streamlit.log 2>&1 &
+"
+
+ID=$(aws ec2 run-instances --image-id "$AMI" --instance-type t3.small --subnet-id "$SUBNET" \
+  --security-group-ids "$SG" --associate-public-ip-address \
+  --instance-initiated-shutdown-behavior terminate --metadata-options HttpTokens=required \
+  --user-data "$USERDATA" \
+  --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$NAME}]" \
+  --query "Instances[0].InstanceId" --output text)
+aws ec2 wait instance-running --instance-ids "$ID"
+IP=$(aws ec2 describe-instances --instance-ids "$ID" --query "Reservations[0].Instances[0].PublicIpAddress" --output text)
+
+echo
+echo "Machine $ID lancée (groupe de sécurité $SG)."
+echo "Dashboard (dans 3 à 5 minutes, le temps d'installer) : http://$IP:8501"
+echo "Suppression automatique vers : $(date -d "+$HOURS hours" '+%H:%M') (heure de CloudShell, UTC)"
+echo "Tout supprimer avant : bash infra/ec2_dashboard_stop.sh"

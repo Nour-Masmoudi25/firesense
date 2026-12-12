@@ -1,0 +1,47 @@
+"""Tests hors ligne des scripts EC2 du dashboard (aucun appel AWS).
+
+Lancer :  python -m unittest tests.test_ec2_scripts -v
+"""
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+INFRA = Path(__file__).resolve().parents[1] / "infra"
+START = (INFRA / "ec2_dashboard_start.sh").read_text(encoding="utf-8")
+STOP = (INFRA / "ec2_dashboard_stop.sh").read_text(encoding="utf-8")
+
+
+class Ec2ScriptTests(unittest.TestCase):
+    def test_bash_syntax_is_valid(self):
+        for name in ("ec2_dashboard_start.sh", "ec2_dashboard_stop.sh"):
+            result = subprocess.run(["bash", "-n", str(INFRA / name)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_machine_deletes_itself(self):
+        self.assertIn("--instance-initiated-shutdown-behavior terminate", START)
+        self.assertRegex(START, r"shutdown -P \+\$\(\(HOURS \* 60\)\)")
+
+    def test_port_is_open_to_one_ip_only(self):
+        self.assertIn('--cidr "$MY_IP/32"', START)
+        self.assertNotIn("0.0.0.0/0", START)
+        self.assertEqual(len(re.findall(r"authorize-security-group-ingress", START)), 1)
+
+    def test_start_script_never_deletes(self):
+        for word in ("terminate-instances", "delete-security-group", "rb --force"):
+            self.assertNotIn(word, START)
+
+    def test_stop_script_only_touches_the_dashboard(self):
+        self.assertIn('NAME="firesense-dashboard"', STOP)
+        self.assertNotIn("s3 rb", STOP)
+        self.assertNotIn("delete-stack", STOP)
+
+    def test_start_refuses_a_bad_ip_without_calling_aws(self):
+        result = subprocess.run(["bash", str(INFRA / "ec2_dashboard_start.sh"), "pas-une-ip"],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("IP invalide", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
